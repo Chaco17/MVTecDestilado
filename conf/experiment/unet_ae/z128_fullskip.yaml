@@ -1,0 +1,18 @@
+# @package _global_
+# Full U-Net: skips at the five resolutions and no skip dropout. Expected to reconstruct best and give the worst embedding.
+defaults:
+  - override /model: unet_ae
+
+name: C-unet_ae-z128_fullskip
+description: Modelo C, z = 128, U-Net completa (skips en las 5 resoluciones, sin skip dropout)
+tags: [C, unet_ae, z=128, skips=all]
+
+# The reconstruction loss keeps decreasing slowly for many epochs, so patience is 10 (as in model B)
+callbacks:
+  early_stopping:
+    patience: 10
+
+model:
+  z_dim: 128
+  skips: [224, 112, 56, 28, 14]
+  skip_dropout: 0.0

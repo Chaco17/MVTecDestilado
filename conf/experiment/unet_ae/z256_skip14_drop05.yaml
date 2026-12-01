@@ -1,0 +1,18 @@
+# @package _global_
+# Same as the reference with a larger bottleneck (z = 256): better reconstructions, more dimensions than normal images per category.
+defaults:
+  - override /model: unet_ae
+
+name: C-unet_ae-z256_skip14_drop0.5
+description: Modelo C, z = 256, skip solo en 14x14 con skip dropout de 0.5
+tags: [C, unet_ae, z=256, skips=14, skip_dropout=0.5]
+
+# The reconstruction loss keeps decreasing slowly for many epochs, so patience is 10 (as in model B)
+callbacks:
+  early_stopping:
+    patience: 10
+
+model:
+  z_dim: 256
+  skips: [14]
+  skip_dropout: 0.5

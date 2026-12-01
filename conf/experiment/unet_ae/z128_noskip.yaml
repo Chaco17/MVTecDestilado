@@ -1,0 +1,18 @@
+# @package _global_
+# No skip connections: everything the decoder knows passes through z (plain convolutional autoencoder).
+defaults:
+  - override /model: unet_ae
+
+name: C-unet_ae-z128_noskip
+description: Modelo C, z = 128, sin skip connections (autoencoder convencional)
+tags: [C, unet_ae, z=128, skips=none]
+
+# The reconstruction loss keeps decreasing slowly for many epochs, so patience is 10 (as in model B)
+callbacks:
+  early_stopping:
+    patience: 10
+
+model:
+  z_dim: 128
+  skips: []
+  skip_dropout: 0.0

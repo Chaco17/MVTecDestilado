@@ -1,20 +1,35 @@
-# PLACEHOLDER: model C is developed in parallel (see src/models/unet_ae.py for the expected interface).
-# The keys below are a starting point and can be changed freely by the person in charge of model C.
-#
-# Model C: deterministic autoencoder based on U-Net, trained from scratch to reconstruct the images.
-# The embedding is the bottleneck vector of dimension z_dim.
-# The architecture details (depth, which skip connections are kept) are defined in the model C step.
+# Model C: autoencoder based on U-Net, trained from scratch to reconstruct the normal images.
+# Arguments of the LightningModule src.models.unet_ae.UNetAutoencoderModule (the module docstring
+# describes the architecture). The embedding is the bottleneck vector of dimension z_dim.
 _target_: src.models.unet_ae.UNetAutoencoderModule
 _convert_: all   # plain lists/dicts instead of OmegaConf objects (the checkpoint must load with weights_only=True)
 name: unet_ae
 
-z_dim: 128
-base_channels: 32
+z_dim: 128                # dimension of the bottleneck vector (the embedding)
+base_channels: 32         # channels of the first level, the next ones are 2x, 4x, 8x and 8x
+bottleneck_channels: 32   # channels of the 7x7 map before it is flattened into z
+
+# Skip connections: encoder resolutions (224, 112, 56, 28, 14) concatenated in the decoder.
+# Only the deepest one is kept by default, because the high resolution skips let the network copy the
+# input without using z. skip_dropout zeroes all the skips of a training image with that probability,
+# so z always has to carry the content of the image.
+skips: [14]
+skip_dropout: 0.5
+
+# W&B: every log_images_every epochs (and at epoch 1) the run logs the reconstruction of the same
+# num_log_images validation images (original, reconstruction, reconstruction from z alone). 0 disables it.
+log_images_every: 5
+num_log_images: 10   # evenly spaced over the validation set: about one per category
 
 optimizer:
   _target_: torch.optim.AdamW
-  _partial_: true
+  _partial_: true    # the parameters are passed later, in configure_optimizers()
   lr: 1.0e-3
-  weight_decay: 1.0e-4
+  weight_decay: 1.0e-5
 
-scheduler: null
+# Cosine from lr to 1e-5 over the training run (in model A it removed the oscillations of a constant lr)
+scheduler:
+  _target_: torch.optim.lr_scheduler.CosineAnnealingLR
+  _partial_: true    # the optimizer is passed later, in configure_optimizers()
+  T_max: ${trainer.max_epochs}
+  eta_min: 1.0e-5

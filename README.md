@@ -24,7 +24,7 @@ conf/                      configuración de Hydra
   experiment/<modelo>/     combinaciones de hiperparámetros con nombre (al menos 3 por modelo)
     cnn_scratch/           lr1e-3_bs32, lr3e-4_bs32, lr1e-3cos_bs64
     cnn_distill/           stfpm_l23, stfpm_l3, stfpm_l23_sgd
-    unet_ae/               z64, z128, z256 (de ejemplo, en desarrollo)
+    unet_ae/               z128_skip14_drop05, z64_skip14_drop05, z256_skip14_drop05, z128_noskip, z128_fullskip
 src/                       código auxiliar que importan los notebooks
   utils.py                 raíz del repositorio, rutas y composición de la configuración
   data.py                  MVTecDataset y MVTecDataModule (cache de imágenes en RAM)
@@ -32,10 +32,11 @@ src/                       código auxiliar que importan los notebooks
     common.py              optimizador y scheduler a partir de los parciales de Hydra
     cnn.py                 modelo A: ResNet18Stem (conv1 a conv3_x), clasificador y LightningModule
     distill.py             modelo B: destilado STFPM con un ResNet-18 preentrenado como teacher
-    unet_ae.py             modelo C (en desarrollo)
+    unet_ae.py             modelo C: autoencoder U-Net con cuello de botella denso, skips configurables y skip dropout
   training.py              Trainer, callbacks y logger desde la configuración, run_experiment y load_trained_model
   comparison.py            costo (parámetros, FLOPs), tiempo de inferencia y similitud de features con el teacher
   reporting.py             tablas de resultados y gráficos plotly (se muestran en el notebook y se registran en W&B)
+  reconstruction.py        figuras de reconstrucción, AUROC preliminar del modelo C y registro del análisis en W&B
 notebooks/                 ejecución del entrenamiento y del análisis
   datos.ipynb              exploración de MVTec AD y verificación del DataModule
   modelos_ab.ipynb         modelo A (CNN desde cero), modelo B (CNN destilada) y su comparación
@@ -55,7 +56,7 @@ Las clases viven en `src/` como scripts auxiliares, y el entrenamiento se ejecut
 |---|---|---|---|
 | A | `conv1`, `conv2_x` y `conv3_x` de ResNet-18 con pesos aleatorios, más un clasificador FC | Clasificación de las 10 categorías con entropía cruzada | *Average pooling* de `conv3_x` (128 dimensiones) |
 | B | La misma red que A | Entropía cruzada más destilado STFPM (Wang et al., 2021): el student imita las features de `conv2_x` y `conv3_x` de un ResNet-18 preentrenado en ImageNet y congelado | El mismo que A |
-| C | Autoencoder U-Net | Reconstrucción de las imágenes | Vector del cuello de botella (`z_dim`) |
+| C | U-Net de 5 niveles con cuello de botella denso; skip solo en 14×14 con skip dropout de 0.5 | Reconstrucción de las imágenes normales con MSE | Vector z del cuello de botella (256 dimensiones en la corrida elegida, `C-unet_ae-z256_skip14_drop0.5`) |
 
 A y B tienen 0.72 millones de parámetros, el 6.1 % de los 11.7 millones de un ResNet-18 completo. La comparación entre ellos (costo, tiempo de inferencia y similitud con el teacher) está en la sección 4 de `modelos_ab.ipynb`.
 
@@ -125,7 +126,7 @@ python -m ipykernel install --user --name mvtec --display-name "Python (mvtec)"
 
 ## Gráficos
 
-Los gráficos se hacen con plotly. Cada figura se muestra en el notebook, donde queda guardada y es interactiva, así que se puede ver sin una cuenta de W&B. La misma figura se registra en una run de análisis de W&B (`analisis-modelo-A`, `analisis-modelo-B` y `analisis-comparacion-AB`, con `job_type` analysis y grupo `analisis`). Esas runs tienen un id fijo, así que volver a ejecutar el notebook las actualiza en lugar de duplicarlas. Las funciones están en `src/reporting.py` (`train_val_figure`, `runs_figure`, `bar_figure` y `log_figures`).
+Los gráficos se hacen con plotly. Cada figura se muestra en el notebook, donde queda guardada y es interactiva, así que se puede ver sin una cuenta de W&B. La misma figura se registra en una run de análisis de W&B (`analisis-modelo-A`, `analisis-modelo-B`, `analisis-comparacion-AB` y `analisis-modelo-C` (id `analisis-modelo-c-v2`), con `job_type` analysis y grupo `analisis`). Esas runs tienen un id fijo, así que volver a ejecutar el notebook las actualiza en lugar de duplicarlas. Las funciones están en `src/reporting.py` (`train_val_figure`, `runs_figure`, `bar_figure` y `log_figures`). El modelo C usa `log_analysis` de `src/reconstruction.py`, que sigue la misma convención y además registra las tablas de AUROC como `wandb.Table` y las reconstrucciones como `wandb.Image` en lugar de figuras plotly.
 
 ## Trabajo en paralelo
 
@@ -144,7 +145,7 @@ Para que los tres modelos se puedan evaluar igual en `anomalias.ipynb`, cada `Li
 - Expone `get_embedding(x)`, que devuelve un tensor `[B, d]`.
 - Registra `train/loss`, `val/loss` y `test/loss`. `EarlyStopping` y `ModelCheckpoint` vigilan `val/loss`.
 - Cada combinación de hiperparámetros es un archivo en `conf/experiment/<modelo>/` y se entrena con `run_experiment(load_config(["+experiment=<modelo>/<nombre>"]))`. El modelo entrenado se recupera con `load_trained_model(cfg)` de `src/training.py`.
-- Cada experimento define `name` con el formato `<letra>-<modelo>-<hiperparámetros>` (por ejemplo `A-cnn_scratch-lr3e-4_bs32` o `C-unet_ae-z64`), una `description` y `tags` con la letra, el modelo y un tag por hiperparámetro. Ese nombre se usa en W&B, en la carpeta del checkpoint y en el archivo de resultados.
+- Cada experimento define `name` con el formato `<letra>-<modelo>-<hiperparámetros>` (por ejemplo `A-cnn_scratch-lr3e-4_bs32` o `C-unet_ae-z64_skip14_drop0.5`), una `description` y `tags` con la letra, el modelo y un tag por hiperparámetro. Ese nombre se usa en W&B, en la carpeta del checkpoint y en el archivo de resultados.
 
 ## Configuración
 
