@@ -5,6 +5,7 @@ can be seen without a W&B account) and the same figure is logged to a W&B "analy
 (job_type "analysis", group "analisis"). Every analysis run has a fixed id and is opened with
 resume="allow", so executing the notebook again updates the same run instead of creating a duplicate.
 """
+import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import wandb
@@ -155,6 +156,38 @@ def scatter_figure(df, x, y, label, title, x_title=None, y_title=None, log_x=Fal
                       height=460, showlegend=False)
     if log_x:
         fig.update_xaxes(type="log")
+    return fig
+
+
+def points_figure(df, x, y, color, title, order, x_title=None, y_title=None, hover=None):
+    """2D scatter of many points colored by a categorical column (at most 8 levels, in the given order)."""
+    assert len(order) <= len(COLORS)
+    fig = go.Figure()
+    for c, level in zip(COLORS, order):
+        part = df[df[color] == level]
+        fig.add_trace(go.Scattergl(
+            x=part[x], y=part[y], mode="markers", name=f"{level} ({len(part)})",
+            marker=dict(color=c, size=6, opacity=0.75, line=dict(width=0.5, color="white")),
+            text=part[hover] if hover else None,
+            hovertemplate=("%{text}<extra></extra>" if hover else f"{level}<extra></extra>")))
+    fig.update_layout(**{**LAYOUT, "hovermode": "closest"}, title=title, xaxis_title=x_title or x,
+                      yaxis_title=y_title or y, height=520)
+    return fig
+
+
+def k_distance_figure(k_distances_by_name, eps_by_name, k, title):
+    """Sorted k-distance graph of each projection, with a horizontal line at the eps chosen at its knee."""
+    fig = make_subplots(rows=1, cols=len(k_distances_by_name), subplot_titles=list(k_distances_by_name))
+    for j, (name, dist) in enumerate(k_distances_by_name.items(), start=1):
+        fig.add_trace(go.Scatter(x=np.arange(len(dist)), y=dist, mode="lines", line=dict(color=COLORS[0], width=2),
+                                 name=name, showlegend=False,
+                                 hovertemplate=f"punto %{{x}}: distancia al vecino {k} %{{y:.3f}}<extra></extra>"),
+                      row=1, col=j)
+        fig.add_hline(y=eps_by_name[name], line=dict(color=COLORS[1], width=1.5, dash="dash"), row=1, col=j,
+                      annotation_text=f"eps = {eps_by_name[name]:.3f}", annotation_position="top left")
+        fig.update_xaxes(title_text="puntos ordenados", row=1, col=j)
+        fig.update_yaxes(title_text=f"distancia al vecino {k}", row=1, col=j)
+    fig.update_layout(**{**LAYOUT, "hovermode": "closest"}, title=title, height=420)
     return fig
 
 
