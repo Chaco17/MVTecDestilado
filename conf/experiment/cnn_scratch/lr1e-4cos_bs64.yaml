@@ -1,0 +1,24 @@
+# @package _global_
+# Model A, one change against lr1e-3cos_bs64: learning rate 10 veces menor (1e-4).
+# 20 epochs with cosine decay, like lr1e-3cos_bs64.
+defaults:
+  - override /model: cnn_scratch
+
+name: A-cnn_scratch-lr1e-4cos_bs64
+description: Modelo A, AdamW lr coseno 1e-4 -> 1e-5, batch 64
+tags: [A, cnn_scratch, lr=1e-4, bs=64, lr_coseno]
+
+data:
+  batch_size: 64
+
+trainer:
+  max_epochs: 20
+
+model:
+  scheduler:
+    _target_: torch.optim.lr_scheduler.CosineAnnealingLR
+    _partial_: true
+    T_max: ${trainer.max_epochs}
+    eta_min: 1.0e-5
+  optimizer:
+    lr: 1.0e-4

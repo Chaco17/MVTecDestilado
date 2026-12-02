@@ -46,17 +46,26 @@ def runs_table(results, metrics=("loss", "acc")):
     return pd.DataFrame(rows).set_index("corrida")
 
 
-def train_val_figure(results, metrics, title):
-    """Grid with one row per metric and one column per run, each panel with the train and validation
-    curves. metrics is a list of (metric, label, log_y). The dotted line marks the best epoch."""
+def train_val_figure(results, metrics, title, max_cols=5):
+    """Grid with one panel per run and metric, each with the train and validation curves. Runs go in
+    columns (at most max_cols per block of rows) and metrics in rows. metrics is a list of
+    (metric, label, log_y). The dotted line marks the best epoch."""
     names = list(results)
-    fig = make_subplots(rows=len(metrics), cols=len(names), shared_xaxes=True,
-                        subplot_titles=[f"{name}<br>{label}" for _, label, _ in metrics for name in names],
-                        vertical_spacing=0.12, horizontal_spacing=0.06)
-    for j, name in enumerate(names, start=1):
+    cols = min(len(names), max_cols)
+    blocks = -(-len(names) // cols)  # ceil
+    n_rows = blocks * len(metrics)
+    titles = [""] * (n_rows * cols)
+    for k, name in enumerate(names):
+        for i, (_, label, _) in enumerate(metrics):
+            titles[((k // cols) * len(metrics) + i) * cols + k % cols] = f"{name}<br>{label}"
+    fig = make_subplots(rows=n_rows, cols=cols, subplot_titles=titles,
+                        vertical_spacing=min(0.12, 0.5 / n_rows), horizontal_spacing=0.05)
+    for k, name in enumerate(names):
+        j = k % cols + 1
         history = results[name]["history"]
         epochs = [h["epoch"] for h in history]
-        for i, (metric, label, log_y) in enumerate(metrics, start=1):
+        for m, (metric, label, log_y) in enumerate(metrics):
+            i = (k // cols) * len(metrics) + m + 1
             for stage, color, dash, stage_name in (("train", TRAIN_COLOR, "solid", "entrenamiento"),
                                                    ("val", VAL_COLOR, "dash", "validacion")):
                 fig.add_trace(go.Scatter(
@@ -67,14 +76,16 @@ def train_val_figure(results, metrics, title):
             fig.add_vline(x=results[name]["best_epoch"], line=dict(color=GUIDE_COLOR, width=1, dash="dot"), row=i, col=j)
             if log_y:
                 fig.update_yaxes(type="log", row=i, col=j)
-            fig.update_xaxes(title_text="epoca" if i == len(metrics) else None, row=i, col=j)
-    fig.update_annotations(font_size=11)
-    fig.update_layout(**LAYOUT, title=title, height=300 * len(metrics) + 120)
+            fig.update_xaxes(title_text="epoca" if m == len(metrics) - 1 else None, row=i, col=j)
+    fig.update_annotations(font_size=10)
+    fig.update_layout(**LAYOUT, title=title, height=260 * n_rows + 120)
     return fig
 
 
 def runs_figure(results, key, label, log_y=False, title=None):
-    """One line per run with the same metric (e.g. val/loss) by epoch, colors in fixed order."""
+    """One line per run with the same metric (e.g. val/loss) by epoch, colors in fixed order.
+    Only for a few runs (at most 8 colors), for more runs use best_metric_figure."""
+    assert len(results) <= len(COLORS), "too many runs for distinct colors, use best_metric_figure"
     fig = go.Figure()
     for color, (name, r) in zip(COLORS, results.items()):
         fig.add_trace(go.Scatter(
@@ -86,6 +97,15 @@ def runs_figure(results, key, label, log_y=False, title=None):
     return fig
 
 
+def best_metric_figure(results, key, title, value_format=".3g", log_x=False):
+    """Horizontal bars with the value of a metric at the best epoch of every run, to compare many runs."""
+    df = pd.DataFrame({"corrida": list(results), key: [r["best"].get(key) for r in results.values()]})
+    fig = bar_figure(df, "corrida", key, title, value_format)
+    if log_x:
+        fig.update_xaxes(type="log")
+    return fig
+
+
 def bar_figure(df, label, value, title, value_format=".3g"):
     """Horizontal bars, one per row of the DataFrame, with the value written at the end of each bar."""
     fig = go.Figure(go.Bar(
@@ -94,6 +114,69 @@ def bar_figure(df, label, value, title, value_format=".3g"):
         hovertemplate="%{y}: %{x:" + value_format + "}<extra></extra>"))
     fig.update_layout(**{**LAYOUT, "hovermode": "closest"}, title=title, xaxis_title=value,
                       yaxis=dict(autorange="reversed"), height=110 + 45 * len(df), margin=dict(r=80))
+    return fig
+
+
+def grouped_bar_figure(df, label, values, title, value_format=".3g", value_title=None):
+    """Horizontal grouped bars: one group per row of the DataFrame and one bar per column in values,
+    colors in fixed order."""
+    fig = go.Figure()
+    for color, value in zip(COLORS, values):
+        fig.add_trace(go.Bar(
+            x=df[value], y=df[label], orientation="h", name=value, marker=dict(color=color),
+            text=[format(v, value_format) for v in df[value]], textposition="outside", cliponaxis=False,
+            hovertemplate=f"{value}: %{{x:{value_format}}}<extra></extra>"))
+    fig.update_layout(**{**LAYOUT, "hovermode": "closest"}, title=title, barmode="group", xaxis_title=value_title,
+                      yaxis=dict(autorange="reversed"), height=120 + 32 * len(df) * len(values), margin=dict(r=80))
+    return fig
+
+
+def distance_box_figure(df, title, group="category", value="distancia", hue="tipo", log_y=True, order=None):
+    """Box plots of a distance by group (e.g. category), one box per hue level (e.g. normal and anomalous)."""
+    fig = go.Figure()
+    for color, level in zip(COLORS, (order or sorted(df[hue].unique()))):
+        part = df[df[hue] == level]
+        fig.add_trace(go.Box(x=part[group], y=part[value], name=level, marker=dict(color=color, size=3),
+                             line=dict(width=1.5), boxpoints="outliers"))
+    fig.update_layout(**{**LAYOUT, "hovermode": "closest"}, title=title, boxmode="group", yaxis_title=value, height=460)
+    if log_y:
+        fig.update_yaxes(type="log")
+    return fig
+
+
+def scatter_figure(df, x, y, label, title, x_title=None, y_title=None, log_x=False):
+    """One labeled point per row (at most 8 rows), colors in fixed order, e.g. F1 against parameters."""
+    fig = go.Figure()
+    for color, (_, row) in zip(COLORS, df.iterrows()):
+        fig.add_trace(go.Scatter(x=[row[x]], y=[row[y]], mode="markers+text", name=str(row[label]),
+                                 text=[str(row[label])], textposition="top center", marker=dict(color=color, size=12),
+                                 hovertemplate=f"{row[label]}: %{{x:.3g}}, %{{y:.3f}}<extra></extra>"))
+    fig.update_layout(**{**LAYOUT, "hovermode": "closest"}, title=title, xaxis_title=x_title or x, yaxis_title=y_title or y,
+                      height=460, showlegend=False)
+    if log_x:
+        fig.update_xaxes(type="log")
+    return fig
+
+
+def lines_figure(df, x, y, group, title, x_title=None, y_title=None):
+    """One line per group of a long DataFrame (columns x, y and group), colors in fixed order."""
+    fig = go.Figure()
+    for color, (name, part) in zip(COLORS, df.groupby(group, sort=False)):
+        fig.add_trace(go.Scatter(x=part[x], y=part[y], mode="lines+markers", name=str(name),
+                                 line=dict(color=color, width=2), marker=dict(size=8),
+                                 hovertemplate=f"{name}: %{{y:.3f}}<extra></extra>"))
+    fig.update_layout(**LAYOUT, title=title, xaxis_title=x_title or x, yaxis_title=y_title or y, height=420)
+    return fig
+
+
+def heatmap_figure(df, title, value_format=".2f", colorbar_title=None):
+    """Heatmap of a DataFrame (rows by columns) in one sequential hue, with the value written in each cell."""
+    fig = go.Figure(go.Heatmap(
+        z=df.values, x=list(df.columns), y=list(df.index), colorscale="Blues",
+        text=[[format(v, value_format) for v in row] for row in df.values], texttemplate="%{text}",
+        colorbar=dict(title=colorbar_title), hovertemplate="%{y} | %{x}: %{z:" + value_format + "}<extra></extra>"))
+    fig.update_layout(**{**LAYOUT, "hovermode": "closest"}, title=title, yaxis=dict(autorange="reversed"),
+                      height=140 + 34 * len(df))
     return fig
 
 
@@ -113,6 +196,7 @@ def log_figures(cfg, run_id, name, notes, figures):
         notes=notes,
         resume="allow",
         dir=str(resolve_path(cfg.logger.save_dir)),
+        settings=wandb.Settings(silent=True),  # only the link printed below is shown in the notebook
     )
     run.log({key: wandb.Plotly(fig) for key, fig in figures.items()})
     url = run.url

@@ -1,0 +1,22 @@
+# @package _global_
+# Model A, one change against lr1e-3cos_bs64: batch 4 veces menor (16): mas pasos por epoca y gradientes mas ruidosos.
+# 20 epochs with cosine decay, like lr1e-3cos_bs64.
+defaults:
+  - override /model: cnn_scratch
+
+name: A-cnn_scratch-lr1e-3cos_bs16
+description: Modelo A, AdamW lr coseno 1e-3 -> 1e-5, batch 16
+tags: [A, cnn_scratch, lr=1e-3, bs=16, lr_coseno]
+
+data:
+  batch_size: 16
+
+trainer:
+  max_epochs: 20
+
+model:
+  scheduler:
+    _target_: torch.optim.lr_scheduler.CosineAnnealingLR
+    _partial_: true
+    T_max: ${trainer.max_epochs}
+    eta_min: 1.0e-5

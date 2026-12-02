@@ -1,0 +1,17 @@
+# @package _global_
+# Model B student: solo Hinton T=4 y alpha 0.5, sin STFPM. AdamW lr 3e-4 with cosine, batch 32, patience 10.
+defaults:
+  - override /model: cnn_distill
+
+name: Bstudent-kd_T4_a0.5
+description: Modelo B student, solo Hinton T=4 y alpha 0.5, sin STFPM, AdamW lr coseno 3e-4 -> 1e-5, batch 32
+tags: [B, Bstudent, hinton, T=4, alpha=0.5, stfpm=0, lr=3e-4, bs=32]
+
+model:
+  distill:
+    temperature: 4.0
+    stfpm_weight: 0.0
+
+callbacks:
+  early_stopping:
+    patience: 10

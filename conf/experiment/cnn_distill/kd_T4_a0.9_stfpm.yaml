@@ -1,0 +1,16 @@
+# @package _global_
+# Model B student, one change against kd_T4_stfpm: Hinton T=4 con alpha 0.9 (casi solo el teacher) mas STFPM. AdamW lr 3e-4 with cosine, batch 32, patience 10.
+defaults:
+  - override /model: cnn_distill
+
+name: Bstudent-kd_T4_a0.9_stfpm1
+description: Modelo B student, Hinton T=4 con alpha 0.9 (casi solo el teacher) mas STFPM, AdamW lr coseno 3e-4 -> 1e-5, batch 32
+tags: [B, Bstudent, hinton, T=4, alpha=0.9, stfpm=1, lr=3e-4, bs=32]
+
+model:
+  distill:
+    alpha: 0.9
+
+callbacks:
+  early_stopping:
+    patience: 10

@@ -1,14 +1,15 @@
-"""Model B: the same student as model A, trained by distillation from a pretrained ResNet-18 (teacher).
+"""Model B student: the same network as model A, trained by distillation from the model B teacher
+(the frozen ResNet-18 with its trained classifier, src/models/teacher.py).
 
-Distillation method: STFPM (Wang et al., 2021, Student-Teacher Feature Pyramid Matching).
-The student imitates the intermediate feature maps of the frozen teacher at several stages.
-For every position (h, w) of a stage l, both feature vectors are L2-normalized along the channels
-and compared with half the squared Euclidean distance, which equals 1 - cos(F_t, F_s):
+The loss combines three terms:
 
-    loss_l = mean over images and positions of 1/2 * || F_t / ||F_t|| - F_s / ||F_s|| ||^2
+    loss = (1 - alpha) * CE(student, category)
+         + alpha * T^2 * KL(softmax(teacher / T) || softmax(student / T))      Hinton et al. (2015)
+         + beta * sum_l mean_{b,h,w} 1/2 || F_t / ||F_t|| - F_s / ||F_s|| ||^2   STFPM, Wang et al. (2021)
 
-The distillation loss is the sum over the chosen stages. On top of it the classification cross entropy
-of model A is kept, so model B is still a classifier and the only difference with A is the teacher.
+The Hinton term transfers the predictions of the teacher (its soft probabilities over the categories).
+The STFPM term transfers its intermediate feature maps at conv2_x and conv3_x, the stages the student
+shares with the teacher. Each STFPM term equals 1 - cos(F_t, F_s) per position.
 
 Config: conf/model/cnn_distill.yaml (inherits from cnn_scratch.yaml).
 """
@@ -16,8 +17,10 @@ import lightning as L
 import torch
 import torch.nn.functional as F
 
-from src.models.cnn import CNNClassifier, ResNet18Stem
+from src.models.cnn import CNNClassifier
 from src.models.common import build_optimizers
+from src.models.teacher import ResNet18Teacher, freeze_batchnorm
+from src.utils import resolve_path
 
 
 def stfpm_loss(student_features, teacher_features):
@@ -28,37 +31,53 @@ def stfpm_loss(student_features, teacher_features):
     return 0.5 * (t - s).pow(2).sum(dim=1).mean()
 
 
+def hinton_loss(student_logits, teacher_logits, temperature):
+    """KL divergence between the softened teacher and student distributions, times T^2 so its gradients
+    keep the same scale as the cross entropy when T changes (Hinton et al., 2015)."""
+    t = temperature
+    return F.kl_div(F.log_softmax(student_logits.float() / t, dim=1), F.softmax(teacher_logits.float() / t, dim=1),
+                    reduction="batchmean") * t * t
+
+
+def load_teacher(num_classes, weights, head, checkpoint):
+    """Model B teacher with the classifier trained in its own run (checkpoint of TeacherModule)."""
+    teacher = ResNet18Teacher(num_classes, weights=weights, **head)
+    state = torch.load(resolve_path(checkpoint), map_location="cpu", weights_only=True)["state_dict"]
+    teacher.load_state_dict({k.removeprefix("net."): v for k, v in state.items() if k.startswith("net.")})
+    return teacher
+
+
 class DistillModule(L.LightningModule):
-    """LightningModule of model B.
+    """LightningModule of the model B student.
 
     The arguments are the keys of conf/model/cnn_distill.yaml:
-    teacher   {"weights": torchvision weights of the ResNet-18, e.g. "IMAGENET1K_V1"}
-    distill   {"layers": stages compared with the teacher, "weight": weight of the distillation loss}
+    teacher   {"weights", "head", "checkpoint"}: architecture and trained checkpoint of the teacher
+    distill   {"temperature", "alpha", "stfpm_weight", "layers"}: hyperparameters of the loss
     The rest are the same as model A.
     """
 
-    # Stages with the same shape in student and teacher (conv1 is left out: STFPM starts at conv2_x)
+    # Stages with the same shape in student and teacher (conv1 is left out, as in STFPM)
     COMPARABLE_LAYERS = ("conv2_x", "conv3_x")
 
     def __init__(self, name, num_classes, head, optimizer, teacher, distill, scheduler=None, z_dim=None):
         super().__init__()
         self.save_hyperparameters(logger=False, ignore=["optimizer", "scheduler"])
         self.net = CNNClassifier(num_classes, z_dim=z_dim, **head)  # student, random weights
-        # The teacher is a pretrained ResNet-18. Only its first three stages produce the features that
-        # are compared, so conv4_x, conv5_x and the classifier of the teacher are never computed.
-        self.teacher = ResNet18Stem(weights=teacher["weights"])
+        self.teacher = load_teacher(num_classes, **teacher)
         self.teacher.requires_grad_(False)
         self.teacher.eval()
+        self.temperature = distill["temperature"]
+        self.alpha = distill["alpha"]
+        self.stfpm_weight = distill["stfpm_weight"]
         self.layers = list(distill["layers"])
-        self.distill_weight = distill["weight"]
         self.optimizer_factory = optimizer
         self.scheduler_factory = scheduler
 
     def train(self, mode=True):
-        """Lightning calls model.train() at the start of every training epoch. The teacher must stay in
-        eval mode, otherwise its BatchNorm layers would update their ImageNet statistics with our images."""
+        """Lightning calls model.train() every epoch. The teacher must stay in eval mode, otherwise its
+        BatchNorm and dropout would change its outputs."""
         super().train(mode)
-        self.teacher.eval()
+        freeze_batchnorm([self.teacher])
         return self
 
     def forward(self, x):
@@ -70,18 +89,21 @@ class DistillModule(L.LightningModule):
     def shared_step(self, batch, stage):
         x, y = batch["image"], batch["category"]
         student = self.net.backbone.forward_features(x)
+        logits = self.net.head(self.net.projection(self.net.pool(student["conv3_x"]).flatten(1)))
         with torch.no_grad():
             teacher = self.teacher.forward_features(x)
-        logits = self.net.head(self.net.projection(self.net.pool(student["conv3_x"]).flatten(1)))
+            teacher_logits = self.teacher.head(self.teacher.pool(teacher["conv5_x"]).flatten(1))
 
         ce = F.cross_entropy(logits, y)
-        # The loss of every shared stage is logged, also the ones not used for training, so runs that
-        # distill different stages can be compared with the same metric (e.g. val/distill_conv3_x)
+        kd = hinton_loss(logits, teacher_logits, self.temperature)
+        # STFPM of every shared stage is logged, also when it is not trained, to compare the runs
         per_layer = {name: stfpm_loss(student[name], teacher[name]) for name in self.COMPARABLE_LAYERS}
-        distill = sum(per_layer[name] for name in self.layers)
-        loss = ce + self.distill_weight * distill
+        stfpm = sum(per_layer[name] for name in self.layers)
+        loss = (1 - self.alpha) * ce + self.alpha * kd + self.stfpm_weight * stfpm
         acc = (logits.argmax(dim=1) == y).float().mean()
-        metrics = {f"{stage}/loss": loss, f"{stage}/ce": ce, f"{stage}/distill": distill, f"{stage}/acc": acc}
+        agreement = (logits.argmax(dim=1) == teacher_logits.argmax(dim=1)).float().mean()
+        metrics = {f"{stage}/loss": loss, f"{stage}/ce": ce, f"{stage}/kd": kd, f"{stage}/distill": stfpm,
+                   f"{stage}/acc": acc, f"{stage}/agreement": agreement}
         metrics.update({f"{stage}/distill_{name}": value for name, value in per_layer.items()})
         self.log_dict(metrics, on_step=False, on_epoch=True, batch_size=x.size(0))
         return loss

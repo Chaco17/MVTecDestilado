@@ -1,0 +1,12 @@
+# @package _global_
+# Model B teacher: frozen ResNet-18 and fine tuning of its classifier head only, AdamW lr 1e-3 with cosine.
+# 20 epochs are enough because only the small head (about 130 thousand parameters) is trained.
+defaults:
+  - override /model: cnn_teacher
+
+name: Bteacher-resnet18_congelado-head_lr1e-3
+description: Modelo B teacher, ResNet-18 de ImageNet congelado y clasificador entrenado, AdamW lr coseno 1e-3 -> 1e-5, batch 32
+tags: [B, Bteacher, resnet18_congelado, lr=1e-3, bs=32, lr_coseno]
+
+trainer:
+  max_epochs: 20

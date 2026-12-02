@@ -1,27 +1,30 @@
-# Model B: same student as model A, trained by distillation from a pretrained ResNet-18 (teacher)
-# with the STFPM method (Wang et al., 2021). Arguments of src.models.distill.DistillModule.
-# It starts from cnn_scratch.yaml (student, head, optimizer) and only changes or adds what is
-# specific to distillation.
+# Model B student: same network as model A, trained by distillation from the model B teacher (the frozen
+# ResNet-18 with its trained classifier). Loss = (1 - alpha) * CE + alpha * Hinton + stfpm_weight * STFPM.
+# Arguments of src.models.distill.DistillModule. It starts from cnn_scratch.yaml (student, head, optimizer).
 defaults:
   - cnn_scratch
   - _self_
 
 _target_: src.models.distill.DistillModule
-name: cnn_distill
+name: Bstudent
 
 teacher:
-  weights: IMAGENET1K_V1   # torchvision weights of the ResNet-18 pretrained on ImageNet
+  weights: IMAGENET1K_V1
+  head:                  # same head as conf/model/cnn_teacher.yaml, to load its checkpoint
+    hidden_dim: 256
+    dropout: 0.3
+  checkpoint: ${paths.checkpoint_dir}/Bteacher-resnet18_congelado-head_lr1e-3/best.ckpt
 
 distill:
-  layers: [conv2_x, conv3_x]   # stages whose feature maps the student imitates
-  weight: 1.0                  # loss = CE + weight * STFPM
+  temperature: 4.0               # T of Hinton: softens the probabilities of the teacher
+  alpha: 0.5                     # weight of the Hinton term against the cross entropy
+  stfpm_weight: 1.0              # weight of the STFPM term (0 = only Hinton)
+  layers: [conv2_x, conv3_x]     # stages whose feature maps the student imitates
 
-# AdamW with lr 3e-4 instead of the 1e-3 of model A: in the first runs of model B a learning rate
-# around 6e-4 still produced a spike at epoch 22 that stopped training while the STFPM loss kept going down.
+# AdamW with lr 3e-4: a first version of model B with lr 1e-3 had spikes that stopped training early
 optimizer:
   lr: 3.0e-4
 
-# Cosine learning rate by default: in model A it was what removed the oscillations of a constant lr
 scheduler:
   _target_: torch.optim.lr_scheduler.CosineAnnealingLR
   _partial_: true

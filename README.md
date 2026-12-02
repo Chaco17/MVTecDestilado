@@ -41,7 +41,7 @@ notebooks/                 ejecución del entrenamiento y del análisis
   datos.ipynb              exploración de MVTec AD y verificación del DataModule
   modelos_ab.ipynb         modelo A (CNN desde cero), modelo B (CNN destilada) y su comparación
   modelo_c.ipynb           modelo C (autoencoder U-Net)
-  anomalias.ipynb          detección de anomalías con embeddings y DBSCAN
+  evaluacion_anomalias.ipynb          detección de anomalías con embeddings y DBSCAN
 report/                    informe y figuras
 docs/                      enunciado del proyecto
 data/                      MVTec AD (no se versiona)
@@ -116,7 +116,7 @@ data/mvtec_ad/<categoria>/ground_truth/<tipo_defecto>/
 
 ## Ejecución
 
-Los notebooks se abren con el kernel del entorno y se ejecutan en orden, desde la carpeta `notebooks/`. La primera ejecución de cualquiera de ellos construye un cache de las imágenes redimensionadas en `outputs/cache/`, lo que tarda un par de minutos. `anomalias.ipynb` necesita los checkpoints que dejan `modelos_ab.ipynb` y `modelo_c.ipynb` en `outputs/checkpoints/`.
+Los notebooks se abren con el kernel del entorno y se ejecutan en orden, desde la carpeta `notebooks/`. La primera ejecución de cualquiera de ellos construye un cache de las imágenes redimensionadas en `outputs/cache/`, lo que tarda un par de minutos. `evaluacion_anomalias.ipynb` necesita los checkpoints que dejan `modelos_ab.ipynb` y `modelo_c.ipynb` en `outputs/checkpoints/`.
 
 Una corrida que ya se entrenó (existen `outputs/results/<corrida>.json` y su checkpoint) se omite al volver a ejecutar el notebook, así que no se repiten entrenamientos ni se duplican corridas en W&B. Para reentrenar se pone `RETRAIN = True` en la celda de entrenamiento.
 
@@ -139,7 +139,7 @@ Los modelos A y B y el modelo C se desarrollan en paralelo. Cada parte tiene sus
 
 Lo compartido (`src/data.py`, `src/training.py`, `src/utils.py`, `conf/config.yaml`, `conf/data/`, `conf/trainer/`, `conf/callbacks/`, `conf/logger/` y `datos.ipynb`) solo se cambia después de avisar al otro, porque afecta a los tres modelos. Un notebook nunca lo editan dos personas a la vez, porque Git no puede combinar los cambios de un `.ipynb`.
 
-Para que los tres modelos se puedan evaluar igual en `anomalias.ipynb`, cada `LightningModule` cumple esta interfaz (descrita también en `src/models/unet_ae.py`):
+Para que los tres modelos se puedan evaluar igual en `evaluacion_anomalias.ipynb`, cada `LightningModule` cumple esta interfaz (descrita también en `src/models/unet_ae.py`):
 
 - Se construye con `instantiate(cfg.model)`, así que su `__init__` recibe exactamente las llaves de su YAML, y llama `self.save_hyperparameters(logger=False)`.
 - Expone `get_embedding(x)`, que devuelve un tensor `[B, d]`.

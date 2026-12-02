@@ -1,0 +1,23 @@
+# Model B teacher: full ResNet-18 pretrained on ImageNet with frozen weights, plus a small classifier
+# over the 10 categories that is the only trained part. Arguments of src.models.teacher.TeacherModule.
+_target_: src.models.teacher.TeacherModule
+_convert_: all   # plain lists/dicts instead of OmegaConf objects (the checkpoint must load with weights_only=True)
+name: Bteacher
+num_classes: ${len:${data.categories}}
+weights: IMAGENET1K_V1   # torchvision weights of the ResNet-18 pretrained on ImageNet
+
+head:                    # small classifier on the 512 dims of the average pooling of conv5_x
+  hidden_dim: 256
+  dropout: 0.3
+
+optimizer:
+  _target_: torch.optim.AdamW
+  _partial_: true        # the parameters (only the head) are passed later, in configure_optimizers()
+  lr: 1.0e-3
+  weight_decay: 1.0e-4
+
+scheduler:
+  _target_: torch.optim.lr_scheduler.CosineAnnealingLR
+  _partial_: true
+  T_max: ${trainer.max_epochs}
+  eta_min: 1.0e-5
