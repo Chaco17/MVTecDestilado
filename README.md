@@ -47,8 +47,7 @@ notebooks/                 ejecución del entrenamiento y del análisis
   modelos_ab.ipynb         modelo A (CNN desde cero), modelo B (teacher y student destilado) y su comparación
   modelo_c.ipynb           modelo C (autoencoder U-Net)
   evaluacion_anomalias.ipynb  detección de anomalías con embeddings y DBSCAN
-report/                    informe y figuras
-docs/                      enunciado del proyecto
+docs/                      enunciado del proyecto e informe
 data/                      MVTec AD (no se versiona)
 outputs/                   cache, checkpoints, resultados y W&B (no se versiona)
 ```
