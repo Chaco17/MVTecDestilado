@@ -52,7 +52,7 @@ class DistillModule(L.LightningModule):
 
     The arguments are the keys of conf/model/cnn_distill.yaml:
     teacher   {"weights", "head", "checkpoint"}: architecture and trained checkpoint of the teacher
-    distill   {"temperature", "alpha", "stfpm_weight", "layers"}: hyperparameters of the loss
+    distill   {"temperature", "alpha", "feature_weight", "layers"}: hyperparameters of the loss
     The rest are the same as model A.
     """
 
@@ -68,7 +68,7 @@ class DistillModule(L.LightningModule):
         self.teacher.eval()
         self.temperature = distill["temperature"]
         self.alpha = distill["alpha"]
-        self.stfpm_weight = distill["stfpm_weight"]
+        self.feature_weight = distill["feature_weight"]
         self.layers = list(distill["layers"])
         self.optimizer_factory = optimizer
         self.scheduler_factory = scheduler
@@ -99,7 +99,7 @@ class DistillModule(L.LightningModule):
         # STFPM of every shared stage is logged, also when it is not trained, to compare the runs
         per_layer = {name: stfpm_loss(student[name], teacher[name]) for name in self.COMPARABLE_LAYERS}
         stfpm = sum(per_layer[name] for name in self.layers)
-        loss = (1 - self.alpha) * ce + self.alpha * kd + self.stfpm_weight * stfpm
+        loss = (1 - self.alpha) * ce + self.alpha * kd + self.feature_weight * stfpm
         acc = (logits.argmax(dim=1) == y).float().mean()
         agreement = (logits.argmax(dim=1) == teacher_logits.argmax(dim=1)).float().mean()
         metrics = {f"{stage}/loss": loss, f"{stage}/ce": ce, f"{stage}/kd": kd, f"{stage}/distill": stfpm,

@@ -1,5 +1,6 @@
 # Model B student: same network as model A, trained by distillation from the model B teacher (the frozen
-# ResNet-18 with its trained classifier). Loss = (1 - alpha) * CE + alpha * Hinton + stfpm_weight * STFPM.
+# ResNet-18 with its trained classifier). Loss = (1 - alpha) * CE + alpha * output distillation (Hinton et al., 2015)
+#   + feature_weight * feature distillation (1 - cos, as in STFPM).
 # Arguments of src.models.distill.DistillModule. It starts from cnn_scratch.yaml (student, head, optimizer).
 defaults:
   - cnn_scratch
@@ -16,9 +17,9 @@ teacher:
   checkpoint: ${paths.checkpoint_dir}/Bteacher-resnet18_congelado-head_lr1e-3/best.ckpt
 
 distill:
-  temperature: 4.0               # T of Hinton: softens the probabilities of the teacher
-  alpha: 0.5                     # weight of the Hinton term against the cross entropy
-  stfpm_weight: 1.0              # weight of the STFPM term (0 = only Hinton)
+  temperature: 4.0               # T of the output distillation: softens the probabilities of the teacher
+  alpha: 0.5                     # weight of the output distillation term against the cross entropy
+  feature_weight: 1.0            # weight of the feature distillation term (0 = only output distillation)
   layers: [conv2_x, conv3_x]     # stages whose feature maps the student imitates
 
 # AdamW with lr 3e-4: a first version of model B with lr 1e-3 had spikes that stopped training early

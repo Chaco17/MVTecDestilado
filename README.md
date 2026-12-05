@@ -16,14 +16,16 @@ conf/                      configuración de Hydra
   data/mvtec.yaml          MVTecDataModule: categorías, tamaño de imagen, batch, split de validación
   model/                   un archivo por modelo (argumentos de su LightningModule)
     cnn_scratch.yaml       modelo A
-    cnn_distill.yaml       modelo B (hereda de cnn_scratch y agrega el teacher)
+    cnn_teacher.yaml       teacher del modelo B (ResNet-18 congelado con clasificador)
+    cnn_distill.yaml       student del modelo B (hereda de cnn_scratch y agrega el teacher)
     unet_ae.yaml           modelo C
   trainer/default.yaml     argumentos de lightning.Trainer
   callbacks/default.yaml   EarlyStopping, ModelCheckpoint, LearningRateMonitor, EpochSummary
   logger/wandb.yaml        WandbLogger
   experiment/<modelo>/     combinaciones de hiperparámetros con nombre (al menos 3 por modelo)
-    cnn_scratch/           lr1e-3_bs32, lr3e-4_bs32, lr1e-3cos_bs64
-    cnn_distill/           stfpm_l23, stfpm_l3, stfpm_l23_sgd
+    cnn_scratch/           10 combinaciones del modelo A (learning rate, scheduler, batch, weight decay, dropout, cabeza, SGD)
+    cnn_teacher/           head_lr1e-3
+    cnn_distill/           10 combinaciones del student (T, alpha, peso del destilado de features, etapas destiladas, épocas)
     unet_ae/               z128_skip14_drop05, z64_skip14_drop05, z256_skip14_drop05, z128_noskip, z128_fullskip
 src/                       código auxiliar que importan los notebooks
   utils.py                 raíz del repositorio, rutas y composición de la configuración
@@ -31,17 +33,20 @@ src/                       código auxiliar que importan los notebooks
   models/
     common.py              optimizador y scheduler a partir de los parciales de Hydra
     cnn.py                 modelo A: ResNet18Stem (conv1 a conv3_x), clasificador y LightningModule
-    distill.py             modelo B: destilado STFPM con un ResNet-18 preentrenado como teacher
+    teacher.py             teacher del modelo B: ResNet-18 de ImageNet congelado con un clasificador entrenable
+    distill.py             student del modelo B: destilado de las salidas (logits) y de las features de conv2_x y conv3_x
     unet_ae.py             modelo C: autoencoder U-Net con cuello de botella denso, skips configurables y skip dropout
   training.py              Trainer, callbacks y logger desde la configuración, run_experiment y load_trained_model
   comparison.py            costo (parámetros, FLOPs), tiempo de inferencia y similitud de features con el teacher
   reporting.py             tablas de resultados y gráficos plotly (se muestran en el notebook y se registran en W&B)
+  anomaly.py               embeddings, distribución normal con Ledoit-Wolf, distancias de Mahalanobis y euclidiana, umbral y métricas
+  clustering.py            reducción con PCA y t-SNE, gráfico de k distancias, DBSCAN y su sensibilidad a eps y min_samples
   reconstruction.py        figuras de reconstrucción, AUROC preliminar del modelo C y registro del análisis en W&B
 notebooks/                 ejecución del entrenamiento y del análisis
   datos.ipynb              exploración de MVTec AD y verificación del DataModule
-  modelos_ab.ipynb         modelo A (CNN desde cero), modelo B (CNN destilada) y su comparación
+  modelos_ab.ipynb         modelo A (CNN desde cero), modelo B (teacher y student destilado) y su comparación
   modelo_c.ipynb           modelo C (autoencoder U-Net)
-  evaluacion_anomalias.ipynb          detección de anomalías con embeddings y DBSCAN
+  evaluacion_anomalias.ipynb  detección de anomalías con embeddings y DBSCAN
 report/                    informe y figuras
 docs/                      enunciado del proyecto
 data/                      MVTec AD (no se versiona)
@@ -55,10 +60,13 @@ Las clases viven en `src/` como scripts auxiliares, y el entrenamiento se ejecut
 | Modelo | Arquitectura | Entrenamiento | Embedding |
 |---|---|---|---|
 | A | `conv1`, `conv2_x` y `conv3_x` de ResNet-18 con pesos aleatorios, más un clasificador FC | Clasificación de las 10 categorías con entropía cruzada | *Average pooling* de `conv3_x` (128 dimensiones) |
-| B | La misma red que A | Entropía cruzada más destilado STFPM (Wang et al., 2021): el student imita las features de `conv2_x` y `conv3_x` de un ResNet-18 preentrenado en ImageNet y congelado | El mismo que A |
+| B teacher | ResNet-18 completo de ImageNet congelado, con un clasificador 512 → 256 → 10 | Solo se entrena el clasificador, con entropía cruzada | *Average pooling* de `conv5_x` (512 dimensiones), usado como referencia |
+| B student | La misma red que A | Entropía cruzada más destilado de las salidas, que imita los logits del teacher (Hinton et al., 2015), y de las features, que imita sus mapas de `conv2_x` y `conv3_x` con 1 − cos como en STFPM (Wang et al., 2021) | El mismo que A |
 | C | U-Net de 5 niveles con cuello de botella denso; skip solo en 14×14 con skip dropout de 0.5 | Reconstrucción de las imágenes normales con MSE | Vector z del cuello de botella (256 dimensiones en la corrida elegida, `C-unet_ae-z256_skip14_drop0.5`) |
 
-A y B tienen 0.72 millones de parámetros, el 6.1 % de los 11.7 millones de un ResNet-18 completo. La comparación entre ellos (costo, tiempo de inferencia y similitud con el teacher) está en la sección 4 de `modelos_ab.ipynb`.
+A y el student de B tienen 0.72 millones de parámetros, el 6.4 % de los 11.31 millones del teacher. La comparación entre ellos (costo, tiempo de inferencia y similitud con el teacher) está en la sección 5 de `modelos_ab.ipynb`.
+
+La evaluación de los tres modelos está en `evaluacion_anomalias.ipynb`: la distribución de lo normal de cada categoría se estima con los embeddings de entrenamiento (media y covarianza con Ledoit-Wolf), cada imagen de prueba se puntúa con la distancia de Mahalanobis y se marca como anómala si supera el percentil 95 de las distancias de validación de su categoría. Al final se analiza el mejor modelo con PCA, t-SNE y DBSCAN.
 
 ## Instalación
 
@@ -126,7 +134,7 @@ python -m ipykernel install --user --name mvtec --display-name "Python (mvtec)"
 
 ## Gráficos
 
-Los gráficos se hacen con plotly. Cada figura se muestra en el notebook, donde queda guardada y es interactiva, así que se puede ver sin una cuenta de W&B. La misma figura se registra en una run de análisis de W&B (`analisis-modelo-A`, `analisis-modelo-B`, `analisis-comparacion-AB` y `analisis-modelo-C` (id `analisis-modelo-c-v2`), con `job_type` analysis y grupo `analisis`). Esas runs tienen un id fijo, así que volver a ejecutar el notebook las actualiza en lugar de duplicarlas. Las funciones están en `src/reporting.py` (`train_val_figure`, `runs_figure`, `bar_figure` y `log_figures`). El modelo C usa `log_analysis` de `src/reconstruction.py`, que sigue la misma convención y además registra las tablas de AUROC como `wandb.Table` y las reconstrucciones como `wandb.Image` en lugar de figuras plotly.
+Los gráficos se hacen con plotly. Cada figura se muestra en el notebook, donde queda guardada y es interactiva, así que se puede ver sin una cuenta de W&B. La misma figura se registra en una run de análisis de W&B, con `job_type` analysis y grupo `analisis`: `analisis-modelo-A`, `analisis-modelo-Bteacher`, `analisis-modelo-Bstudent` y `analisis-comparacion-AB` desde `modelos_ab.ipynb`, `analisis-modelo-C` (id `analisis-modelo-c-v2`) desde `modelo_c.ipynb`, y `analisis-anomalias-distribucion`, `-mahalanobis`, `-umbral`, `-otras-estrategias`, `-comparacion` y `-dbscan` desde `evaluacion_anomalias.ipynb`. Esas runs tienen un id fijo, así que volver a ejecutar el notebook las actualiza en lugar de duplicarlas. Las funciones están en `src/reporting.py` (entre otras `train_val_figure`, `runs_figure`, `best_metric_figure`, `bar_figure`, `scatter_figure` y `log_figures`). El modelo C usa `log_analysis` de `src/reconstruction.py`, que sigue la misma convención y además registra las tablas de AUROC como `wandb.Table` y las reconstrucciones como `wandb.Image` en lugar de figuras plotly.
 
 ## Trabajo en paralelo
 
@@ -134,7 +142,8 @@ Los modelos A y B y el modelo C se desarrollan en paralelo. Cada parte tiene sus
 
 | Parte | Notebook | Código | Configuración |
 |---|---|---|---|
-| Modelos A y B | `modelos_ab.ipynb` | `src/models/cnn.py`, `src/models/distill.py` | `conf/model/cnn_scratch.yaml`, `conf/model/cnn_distill.yaml`, `conf/experiment/cnn_scratch/`, `conf/experiment/cnn_distill/` |
+| Modelos A y B | `modelos_ab.ipynb` | `src/models/cnn.py`, `src/models/teacher.py`, `src/models/distill.py` | `conf/model/cnn_scratch.yaml`, `conf/model/cnn_teacher.yaml`, `conf/model/cnn_distill.yaml`, `conf/experiment/cnn_scratch/`, `conf/experiment/cnn_teacher/`, `conf/experiment/cnn_distill/` |
+| Evaluación | `evaluacion_anomalias.ipynb` | `src/anomaly.py`, `src/clustering.py` | |
 | Modelo C | `modelo_c.ipynb` | `src/models/unet_ae.py` | `conf/model/unet_ae.yaml`, `conf/experiment/unet_ae/` |
 
 Lo compartido (`src/data.py`, `src/training.py`, `src/utils.py`, `conf/config.yaml`, `conf/data/`, `conf/trainer/`, `conf/callbacks/`, `conf/logger/` y `datos.ipynb`) solo se cambia después de avisar al otro, porque afecta a los tres modelos. Un notebook nunca lo editan dos personas a la vez, porque Git no puede combinar los cambios de un `.ipynb`.

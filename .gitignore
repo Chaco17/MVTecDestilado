@@ -1,6 +1,8 @@
-# Documentos de trabajo locales (contexto para Claude Code y checklist personal)
+# Documento de trabajo local (contexto para Claude Code)
 CLAUDE.md
-CHECKLIST.md
+
+# Informe cientifico (se trabaja en Overleaf, no se versiona)
+/report/
 
 # Datos (MVTec AD se descarga aparte, ver README)
 # La barra inicial ancla la regla a la raiz, para no ignorar tambien conf/data/

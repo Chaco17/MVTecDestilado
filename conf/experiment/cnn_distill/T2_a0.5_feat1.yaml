@@ -1,0 +1,16 @@
+# @package _global_
+# Model B student: destilado de salidas con T=2 (probabilidades menos suavizadas) y alpha 0.5 y de features con peso 1. AdamW lr 3e-4 with cosine, batch 32, patience 10.
+defaults:
+  - override /model: cnn_distill
+
+name: Bstudent-T2_a0.5_feat1
+description: Modelo B student, destilado de salidas con T=2 (probabilidades menos suavizadas) y alpha 0.5 y de features con peso 1, AdamW lr coseno 3e-4 -> 1e-5, batch 32
+tags: [B, Bstudent, T=2, alpha=0.5, feat=1, lr=3e-4, bs=32]
+
+model:
+  distill:
+    temperature: 2.0
+
+callbacks:
+  early_stopping:
+    patience: 10
